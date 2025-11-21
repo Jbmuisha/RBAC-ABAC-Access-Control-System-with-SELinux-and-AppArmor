@@ -1,0 +1,283 @@
+admin@localhost:/home/jean/fullproject$ ls
+setup_rbac_selinux.sh
+admin@localhost:/home/jean/fullproject$ nano report.txt
+admin@localhost:/home/jean/fullproject$ cd /srv/data/projectX
+admin@localhost:/srv/data/projectX$ ls
+report.txt
+admin@localhost:/srv/data/projectX$ nano report.txt
+admin@localhost:/srv/data/projectX$ cat report.txt
+u must do this this week 
+admin@localhost:/srv/data/projectX$ exit
+exit
+jean@localhost:~/fullproject$ su employee
+Password: 
+employee@localhost:/home/jean/fullproject$ cd /srv/data/projectX
+employee@localhost:/srv/data/projectX$ cat report.txt
+u must do this this week 
+employee@localhost:/srv/data/projectX$ exit
+exit
+jean@localhost:~/fullproject$ ls -ld /srv/data/projectX
+drwxrwxr-x. 2 admin employee 24 May  9 20:26 /srv/data/projectX
+jean@localhost:~/fullproject$ su admin 
+Password: 
+admin@localhost:/home/jean/fullproject$ systemctl restart sshd
+Failed to add a watch for /run/user/1000/systemd/ask-password: Permission denied
+==== AUTHENTICATING FOR org.freedesktop.systemd1.manage-units ====
+Authentication is required to restart 'sshd.service'.
+Authenticating as: jean
+Password: 
+==== AUTHENTICATION COMPLETE ====
+admin@localhost:/home/jean/fullproject$ 
+
+the script implimentation for rbac
+
+
+    useradd admin
+    echo "User 'admin' created."
+fi
+
+if id "employee" &>/dev/null; then
+    echo "User 'employee' already exists. Skipping creation."
+else
+    useradd employee
+    echo "User 'employee' created."
+fi
+
+# Step 2: Installing SELinux development tools
+echo "Installing SELinux development tools..."
+sudo dnf install -y selinux-policy-devel policycoreutils policycoreutils-python-utils
+echo "SELinux development tools are already installed."
+
+# Step 3: Creating /srv/data directory and sample file
+mkdir -p /srv/data
+echo "Hello, this is Gr02 : jean, oyekunle, anointed, evariste" > /srv/data/sample.txt
+echo "Sample file created at /srv/data."
+
+# Step 4: Checking SELinux context of /srv/data
+ls -Z /srv/data
+echo "Checked SELinux context of /srv/data."
+
+# Step 5: Creating SELinux policy folder
+mkdir -p /etc/selinux/targeted/modules/active/modules
+echo "Created SELinux policy folder."
+
+# Step 6: Writing RBAC policy file
+echo "Writing RBAC policy file..."
+cat > /etc/selinux/targeted/modules/active/modules/rbac_policy.te << EOF
+module rbac_policy 1.4;
+
+require {
+    type unconfined_t;
+    type var_t;
+    class file { read open };
+    class dir { search };
+}
+
+# Admin permissions
+allow unconfined_t var_t:file { read open };
+
+# Employee permissions (strict read-only)
+type employee_t;
+allow employee_t var_t:file { read open };  # Can read files
+allow employee_t var_t:dir search;  # Can list directory
+EOF
+echo "RBAC policy file written."
+
+# Step 7: Compiling and packaging RBAC policy
+echo "Compiling and packaging RBAC policy..."
+checkmodule -M -m -o /etc/selinux/targeted/modules/active/modules/rbac_policy.mod /etc/selinux/targeted/modules/active/modules/rbac_policy.te
+semodule_package -o /etc/selinux/targeted/modules/active/modules/rbac_policy.pp -m /etc/selinux/targeted/modules/active/modules/rbac_policy.mod
+echo "RBAC policy compiled and packaged."
+
+# Step 8: Installing RBAC policy
+echo "Installing RBAC policy..."
+semodule -i /etc/selinux/targeted/modules/active/modules/rbac_policy.pp
+echo "RBAC policy installed."
+
+# Step 9: Mapping Linux user 'employee' to SELinux user 'employee_u'
+echo "Mapping Linux user 'employee' to SELinux user 'employee_u'..."
+semanage login -a -s employee_u employee
+echo "Mapping for employee is already defined, modifying instead."
+
+# Step 10: Verifying policy installation
+echo "Verifying RBAC policy installation..."
+semodule -l | grep rbac_policy
+echo "RBAC policy installed."
+
+echo "Setup Complete. You can now test by switching to admin or employee."
+echo " here how to u guys u can run it according to the given name //===> chmod +x rbac_setup.sh
+ sudo ./rbac_setup.sh
+"
+
+
+
+======================
+my apparmor full script 
+=======================
+
+#!/bin/bash
+
+set -e
+
+echo "=== [1. Installing Prerequisites] ==="
+sudo apt update
+sudo apt install -y apparmor apparmor-utils auditd python3 python3-venv
+
+echo "=== [2. Enabling AppArmor] ==="
+sudo systemctl enable --now apparmor
+sudo aa-status
+
+echo "=== [3. Creating Users if Needed] ==="
+for USER in admin employee; do
+    if id "$USER" &>/dev/null; then
+        echo "User '$USER' already exists."
+    else
+        echo "Creating user '$USER'..."
+        sudo useradd -m -s /bin/bash "$USER"
+        echo "$USER:Password123!" | sudo chpasswd
+    fi
+done
+
+echo "=== [4. Preparing Data Directory] ==="
+sudo mkdir -p /srv/data
+echo "Top secret data" | sudo tee /srv/data/important.txt
+sudo chown root:root /srv/data/important.txt
+sudo chmod 644 /srv/data/important.txt
+
+echo "=== [5. Creating RBAC Scripts] ==="
+sudo tee /usr/local/bin/file_access_admin.sh > /dev/null << 'EOF'
+#!/bin/bash
+LOG_FILE="/var/tmp/rbac_access.log"
+USER="admin"
+TIME=$(date +"%Y-%m-%d %H:%M:%S")
+echo "[ADMIN] Reading confidential data:"
+if cat /srv/data/important.txt; then
+  echo "$TIME - $USER - SUCCESS" >> "$LOG_FILE"
+else
+  echo "$TIME - $USER - FAILURE" >> "$LOG_FILE"
+fi
+EOF
+
+sudo tee /usr/local/bin/file_access_employee.sh > /dev/null << 'EOF'
+#!/bin/bash
+LOG_FILE="/var/tmp/rbac_access.log"
+USER="employee"
+TIME=$(date +"%Y-%m-%d %H:%M:%S")
+echo "[EMPLOYEE] Reading confidential data:"
+if cat /srv/data/important.txt; then
+  echo "$TIME - $USER - SUCCESS" >> "$LOG_FILE"
+else
+  echo "$TIME - $USER - FAILURE" >> "$LOG_FILE"
+fi
+EOF
+
+sudo chmod +x /usr/local/bin/file_access_admin.sh /usr/local/bin/file_access_employee.sh
+
+echo "=== [6. Creating AppArmor Profiles] ==="
+sudo tee /etc/apparmor.d/usr.local.bin.file_access_admin > /dev/null << 'EOF'
+#include <tunables/global>
+profile /usr/local/bin/file_access_admin flags=(enforce) {
+  /usr/local/bin/file_access_admin r,
+  /srv/data/important.txt rw,
+  /bin/cat rix,
+  /lib/** r,
+  /lib64/** r,
+  /etc/ld.so.cache r,
+}
+EOF
+
+sudo tee /etc/apparmor.d/usr.local.bin.file_access_employee > /dev/null << 'EOF'
+#include <tunables/global>
+profile /usr/local/bin/file_access_employee flags=(enforce) {
+  /usr/local/bin/file_access_employee r,
+  /srv/data/important.txt r,
+  /bin/cat rix,
+  /lib/** r,
+  /lib64/** r,
+  /etc/ld.so.cache r,
+}
+EOF
+
+sudo apparmor_parser -r /etc/apparmor.d/usr.local.bin.file_access_admin
+sudo apparmor_parser -r /etc/apparmor.d/usr.local.bin.file_access_employee
+sudo aa-enforce /etc/apparmor.d/usr.local.bin.file_access_admin
+sudo aa-enforce /etc/apparmor.d/usr.local.bin.file_access_employee
+
+echo "=== [7. Creating ABAC Python Script] ==="
+sudo tee /usr/local/bin/abac_test.py > /dev/null << 'EOF'
+#!/usr/bin/env python3
+import datetime, subprocess, sys
+
+def log_access(user, result):
+    log_path = "/var/tmp/rbac_access.log"
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with open(log_path, "a") as f:
+        f.write(f"{now} - {user} - ABAC - {result}\n")
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: abac_test.py [username]")
+        sys.exit(1)
+    user = sys.argv[1]
+    now = datetime.datetime.now().time()
+    start, end = datetime.time(8,0), datetime.time(17,0)
+
+    if user == "employee":
+        if not (start <= now <= end):
+            msg = f"Access denied for {user}: outside working hours ({now})"
+            print(msg); log_access(user, "DENIED"); sys.exit(1)
+        script = "/usr/local/bin/file_access_employee.sh"
+    elif user == "admin":
+        script = "/usr/local/bin/file_access_admin.sh"
+    else:
+        print(f"Unknown user: {user}"); sys.exit(1)
+
+    result = subprocess.run(['sudo','-u',user,script], capture_output=True, text=True)
+    if result.returncode == 0:
+        log_access(user, "ALLOWED"); print(result.stdout.strip())
+    else:
+        log_access(user, "BLOCKED"); print(result.stderr.strip())
+
+if __name__ == "__main__":
+    main()
+EOF
+
+sudo chmod +x /usr/local/bin/abac_test.py
+
+echo "=== [8. Initializing Log File] ==="
+sudo touch /var/tmp/rbac_access.log
+sudo chmod 666 /var/tmp/rbac_access.log
+
+echo "=== [9. Creating Unified Demo Script] ==="
+sudo tee /usr/local/bin/run_all_access_tests.sh > /dev/null << 'EOF'
+#!/bin/bash
+
+LOG_FILE="/var/tmp/rbac_access.log"
+
+echo "=== [RBAC TEST] ==="
+echo "--- Admin Access Test ---"
+sudo -u admin /usr/local/bin/file_access_admin.sh
+
+echo "--- Employee Access Test ---"
+sudo -u employee /usr/local/bin/file_access_employee.sh
+
+echo "--- Cross Access Attempt (Employee tries Admin script) ---"
+sudo -u employee /usr/local/bin/file_access_admin.sh || echo "[EXPECTED] Access Denied for Employee on Admin script."
+
+echo "=== [ABAC TEST] ==="
+echo "--- ABAC Admin Access Test ---"
+/usr/local/bin/abac_test.py admin
+
+echo "--- ABAC Employee Access Test ---"
+/usr/local/bin/abac_test.py employee
+
+echo "=== [LOG PREVIEW - Last 10 Entries] ==="
+tail -n 10 "$LOG_FILE"
+EOF
+
+sudo chmod +x /usr/local/bin/run_all_access_tests.sh
+
+echo "=== [10. RUNNING FINAL TEST] ==="
+sudo /usr/local/bin/run_all_access_tests.sh
+
+echo "=== Setup and Test Completed Successfully ==="
